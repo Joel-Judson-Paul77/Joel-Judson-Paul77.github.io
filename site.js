@@ -30,35 +30,56 @@
   const fit = () => { if (wall && sheet) sheet.style.marginBottom = Math.max(0, wall.offsetHeight - 28) + "px"; };
   addEventListener("resize", fit); fit();
 
-  /* ---------- halftone header: square dithered dots, dense top-right, fading down and left ---------- */
+  /* ---------- signal-in-noise header: a dot-matrix ridge of signal rising out of scattered noise ---------- */
   const cv = $("#halftone");
   if (cv) {
-    const cx = cv.getContext("2d"), CELL = 8, DOT = 4;
-    let W, H, cells = [];
+    const cx = cv.getContext("2d"), CELL = 10;
+    let W, H, cols, rows, cells = [], mouse = null, pings = [], nextPing = 600;
     const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) ^ 0x5bd1e995; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
     const size = () => {
-      W = cv.clientWidth; H = cv.clientHeight; cv.width = W; cv.height = H; cells = [];
-      for (let j = 0; j < H / CELL; j++) for (let i = 0; i < W / CELL; i++) {
-        const fx = i * CELL / W, fy = (j * CELL) / H;
-        const d = Math.pow(Math.min(1, .15 + fx * 1.05), 1.6) * Math.pow(1 - fy, 1.25);
-        cells.push({ i, j, d, r: hash(i, j), p: hash(j, i) });
-      }
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cols = Math.ceil(W / CELL); rows = Math.ceil(H / CELL); cells = [];
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) cells.push({ x: i * CELL + CELL / 2, y: j * CELL + CELL / 2, r: hash(i, j), p: hash(j, i) });
     };
+    const ridge = (x, t) => H * .52 + Math.sin(x * .011 + t * .00065) * H * .15 + Math.sin(x * .026 - t * .001) * H * .07 + Math.sin(x * .004 + t * .0003) * H * .08;
     const draw = t => {
       cx.clearRect(0, 0, W, H);
+      if (!reduce && t > nextPing) { pings.push({ x: Math.random() * W, y: H * (.25 + Math.random() * .5), t0: t }); nextPing = t + 1400 + Math.random() * 1800; }
+      pings = pings.filter(p => t - p.t0 < 2200);
       for (const c of cells) {
-        const wob = reduce ? 0 : Math.sin(t * .0008 + c.p * 40) * .07;
-        if (c.r < c.d + wob) {
-          cx.fillStyle = `rgba(${c.i % 9 < 4 ? RGB2 : RGB1},${.55 + c.p * .25})`;
-          cx.fillRect(c.i * CELL + 2, c.j * CELL + 2, DOT, DOT);
-        } else if (c.r < c.d * 1.35 + .02 && c.p > .55) {
-          cx.fillStyle = `rgba(${RGB1},.45)`; cx.fillRect(c.i * CELL + 3, c.j * CELL + 3, 2, 2);
+        const yc = ridge(c.x, t), dy = Math.abs(c.y - yc), band = H * .13;
+        let a = Math.exp(-(dy * dy) / (band * band)) * (.35 + .65 * Math.sin(c.x / W * Math.PI)); // signal strength, strongest mid-page
+        let boost = 0, push = 0, px = 0, py = 0;
+        for (const p of pings) {
+          const age = (t - p.t0) / 2200, rad = age * 190, d = Math.hypot(c.x - p.x, c.y - p.y);
+          boost = Math.max(boost, Math.max(0, 1 - Math.abs(d - rad) / 14) * (1 - age));
+        }
+        if (mouse) {
+          const dx = c.x - mouse.x, dy2 = c.y - mouse.y, d = Math.hypot(dx, dy2);
+          if (d < 110) { const k = 1 - d / 110; boost = Math.max(boost, k * .9); push = k * 9; px = dx / (d || 1) * push; py = dy2 / (d || 1) * push; }
+        }
+        const lit = c.r < a + boost * .8;
+        if (lit) {
+          const hot = boost > .15 || c.p > .93;
+          const s = 3 + Math.min(3, a * 2 + boost * 3);
+          cx.fillStyle = hot ? `rgba(${RGB1},${.75 + boost * .25})` : `rgba(${c.p > .5 ? RGB2 : RGB1},${.35 + a * .55})`;
+          cx.fillRect(c.x + px - s / 2, c.y + py - s / 2, s, s);
+        } else if (c.r > .86) { // background noise: faint grey specks that never quite settle
+          const flick = reduce ? .5 : .5 + .5 * Math.sin(t * .0012 + c.p * 60);
+          cx.fillStyle = `rgba(150,152,160,${.07 + flick * .14})`;
+          cx.fillRect(c.x - 1 + px, c.y - 1 + py, 2, 2);
         }
       }
     };
     size(); draw(0);
     addEventListener("resize", () => { size(); draw(0); });
-    if (!reduce) { let last = 0; (function loop(t) { if (t - last > 90) { draw(t); last = t; } requestAnimationFrame(loop); })(0); }
+    if (!reduce) {
+      const art = cv.parentElement;
+      art.addEventListener("pointermove", e => { const b = cv.getBoundingClientRect(); mouse = { x: e.clientX - b.left, y: e.clientY - b.top }; });
+      art.addEventListener("pointerleave", () => { mouse = null; });
+      let last = 0; (function loop(t) { if (t - last > 33 && !document.hidden) { draw(t); last = t; } requestAnimationFrame(loop); })(0);
+    }
   }
 
   /* ---------- signal diagrams: dot-grid paper, chip nodes, circuit traces, travelling pulses ---------- */
